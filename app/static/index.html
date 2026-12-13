@@ -1,0 +1,44 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>RallyCut — table tennis video analysis</title>
+<link rel="stylesheet" href="/style.css">
+</head>
+<body>
+<header class="top">
+  <a href="#/" class="brand"><span class="dot"></span>RallyCut</a>
+  <nav>
+    <a href="#/">Upload</a>
+    <a href="#/videos">My Videos</a>
+  </nav>
+  <span id="health" class="pill"></span>
+</header>
+<main id="view"></main>
+<template id="tpl-home">
+  <section class="hero">
+    <h1>Only the points. <em>None of the waiting.</em></h1>
+    <p class="lede">Drop in match or training footage. RallyCut finds every rally, cuts the dead time, and builds a highlight reel of your longest points.</p>
+    <label class="drop" id="drop">
+      <input type="file" id="file" accept="video/*,.mkv,.mts,.m2ts" multiple hidden>
+      <strong>Drop videos here</strong>
+      <span>or click to choose · MP4, MOV, MKV, AVI, WEBM · keep the sound on</span>
+      <div class="uploads" id="uploads"></div>
+    </label>
+    <div class="form">
+      <label class="full">Video description<textarea id="desc" rows="2" placeholder="e.g. league match vs club rival"></textarea></label>
+      <label>Your logo (optional)<input type="file" id="logo" accept=".png,.jpg,.jpeg,.webp"></label>
+    </div>
+    <div id="settings-new"></div>
+    <p><button class="btn" id="reset">Reset saved settings</button></p>
+  </section>
+  <section class="tips">
+    <div><h3>Any angle</h3><p>Behind the player, umpire side or coach's corner — keep the table and both players in frame.</p></div>
+    <div><h3>Sound matters</h3><p>Ball contacts are the strongest signal. Footage without audio falls back to motion and is less precise.</p></div>
+    <div><h3>Runs locally</h3><p>Nothing leaves your machine. Files live in the <code>data/</code> folder.</p></div>
+  </section>
+</template>
+<script src="/app.js"></script>
+</body>
+</html>

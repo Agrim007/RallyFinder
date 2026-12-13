@@ -1,0 +1,38 @@
+# --- private / personal: never commit ---
+.env
+.env.*
+!.env.example
+Videos/
+videos/
+samples/
+data/
+_debug/
+*.db
+*.sqlite*
+
+# media (GitHub rejects files > 100 MB anyway)
+*.mp4
+*.mov
+*.m4v
+*.mkv
+*.avi
+*.webm
+*.mts
+*.m2ts
+*.3gp
+*.wav
+*.zip
+
+# --- environment / build ---
+.venv/
+venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+
+# --- editor / OS ---
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db
+desktop.ini

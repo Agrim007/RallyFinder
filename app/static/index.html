@@ -3,41 +3,160 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>RallyCut — table tennis video analysis</title>
+<title>Rallix: every rally, none of the waiting</title>
+<meta name="description" content="Rallix turns long table tennis footage into rallies, highlight reels and vertical shorts, on your own laptop.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Ccircle cx='16' cy='16' r='13' fill='%23CFD661' stroke='%231B2A55' stroke-width='3'/%3E%3C/svg%3E">
+<link rel="preload" href="/fonts/bricolage-latin.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/style.css">
 </head>
 <body>
-<header class="top">
-  <a href="#/" class="brand"><span class="dot"></span>RallyCut</a>
-  <nav>
-    <a href="#/">Upload</a>
-    <a href="#/videos">My Videos</a>
+<a class="skip" href="#view">Skip to content</a>
+<header class="top" id="top">
+  <a href="#/" class="brand" aria-label="Rallix home"><span class="mark" aria-hidden="true"></span>Rallix</a>
+  <nav aria-label="Main">
+    <a href="#/new" data-nav="new">New video</a>
+    <a href="#/videos" data-nav="videos">My videos</a>
   </nav>
-  <span id="health" class="pill"></span>
+  <span id="health" class="health" role="status"></span>
+  <a href="#/new" class="btn primary sm nav-cta">Let's start</a>
 </header>
-<main id="view"></main>
-<template id="tpl-home">
+<main id="view" tabindex="-1"></main>
+
+<template id="tpl-landing">
   <section class="hero">
-    <h1>Only the points. <em>None of the waiting.</em></h1>
-    <p class="lede">Drop in match or training footage. RallyCut finds every rally, cuts the dead time, and builds a highlight reel of your longest points.</p>
-    <label class="drop" id="drop">
-      <input type="file" id="file" accept="video/*,.mkv,.mts,.m2ts" multiple hidden>
-      <strong>Drop videos here</strong>
-      <span>or click to choose · MP4, MOV, MKV, AVI, WEBM · keep the sound on</span>
-      <div class="uploads" id="uploads"></div>
-    </label>
-    <div class="form">
-      <label class="full">Video description<textarea id="desc" rows="2" placeholder="e.g. league match vs club rival"></textarea></label>
-      <label>Your logo (optional)<input type="file" id="logo" accept=".png,.jpg,.jpeg,.webp"></label>
+    <div class="hero-copy">
+      <h1>Cut the waiting.<br>Keep the rallies.</h1>
+      <p class="lede">Drop in your table tennis footage. Rallix listens for every ball contact, sets the dead time aside, and hands back a rallies cut, a highlight reel and vertical shorts.</p>
+      <div class="hero-cta">
+        <a href="#/new" class="btn primary lg">Let's start</a>
+        <a href="#/videos" class="btn lg">My videos</a>
+      </div>
+      <p class="hero-note">Runs on your laptop. Your footage never leaves it.</p>
     </div>
-    <div id="settings-new"></div>
-    <p><button class="btn" id="reset">Reset saved settings</button></p>
+    <div class="hero-art" aria-hidden="true">
+      <svg class="table" viewBox="0 0 560 360">
+        <rect x="20" y="20" width="520" height="320" rx="14" class="t-top"/>
+        <rect x="34" y="34" width="492" height="292" rx="6" class="t-line"/>
+        <line x1="34" y1="180" x2="526" y2="180" class="t-mid"/>
+        <rect x="275" y="6" width="10" height="348" rx="4" class="t-net"/>
+        <circle cx="280" cy="6" r="7" class="t-post"/><circle cx="280" cy="354" r="7" class="t-post"/>
+      </svg>
+      <span class="paddle p1"></span>
+      <span class="paddle p2"></span>
+      <span class="ball"></span>
+      <span class="sticker s1">Rally 12</span>
+      <span class="sticker s2">18 shots</span>
+    </div>
   </section>
-  <section class="tips">
-    <div><h3>Any angle</h3><p>Behind the player, umpire side or coach's corner — keep the table and both players in frame.</p></div>
-    <div><h3>Sound matters</h3><p>Ball contacts are the strongest signal. Footage without audio falls back to motion and is less precise.</p></div>
-    <div><h3>Runs locally</h3><p>Nothing leaves your machine. Files live in the <code>data/</code> folder.</p></div>
+
+  <section class="squeeze" id="squeeze" aria-label="How much time Rallix saves">
+    <svg class="mascot" viewBox="0 0 220 250" aria-hidden="true">
+      <ellipse cx="104" cy="236" rx="62" ry="8" class="pl-shadow"/>
+      <!-- legs -->
+      <path d="M96 150 L74 222" class="pl-limb-o"/><path d="M96 150 L74 222" class="pl-leg"/>
+      <path d="M114 150 L146 216" class="pl-limb-o"/><path d="M114 150 L146 216" class="pl-leg"/>
+      <path d="M58 224 q14 -10 30 -2 l2 6 h-34z" class="pl-shoe"/>
+      <path d="M136 220 q16 -8 30 2 l0 6 h-32z" class="pl-shoe"/>
+      <!-- shorts -->
+      <path d="M82 138 h48 l6 34 h-22 l-8 -14 l-8 14 h-22z" class="pl-shorts"/>
+      <!-- back arm -->
+      <path d="M86 100 Q66 116 62 138" class="pl-limb-o"/><path d="M86 100 Q66 116 62 138" class="pl-arm"/>
+      <!-- shirt -->
+      <path d="M80 92 Q104 82 128 92 L134 144 Q106 152 78 144 Z" class="pl-shirt"/>
+      <path d="M96 90 Q104 98 112 90" class="pl-collar"/>
+      <!-- front arm + paddle -->
+      <path d="M124 100 Q150 98 166 76" class="pl-limb-o"/><path d="M124 100 Q150 98 166 76" class="pl-arm"/>
+      <path d="M166 76 L176 62" class="pl-handle"/>
+      <circle cx="184" cy="48" r="20" class="pl-paddle"/>
+      <!-- head -->
+      <path d="M92 52 Q72 64 70 86 Q82 74 90 70" class="pl-hair"/>
+      <circle cx="104" cy="58" r="22" class="pl-skin"/>
+      <path d="M82 54 Q86 32 106 34 Q124 36 126 52 Q112 44 94 50 Z" class="pl-hair"/>
+      <path d="M83 50 Q104 40 125 49" class="pl-band"/>
+      <circle cx="112" cy="62" r="2.6" class="pl-eye"/>
+      <path d="M108 72 q5 4 10 0" class="pl-smile"/>
+      <!-- ball -->
+      <circle cx="206" cy="18" r="7" class="pl-ball"/>
+      <path d="M184 12 h-14 M188 24 h-12" class="pl-whoosh"/>
+    </svg>
+    <div class="sq-body">
+      <div class="sq-head">
+        <p class="sq-title">A 30 minute match</p>
+        <p class="sq-count"><b id="sq-num">30:00</b> <span id="sq-label">of footage</span></p>
+      </div>
+      <div class="sq-bar" id="sq-bar"></div>
+      <div class="sq-legend"><span><i class="k-rally"></i>Rallies</span><span><i class="k-dead"></i>Picking up balls, towel breaks, changing ends</span></div>
+    </div>
   </section>
+
+  <section class="steps" aria-labelledby="how">
+    <h2 id="how">Three steps, no editing</h2>
+    <ol>
+      <li><span class="num">1</span><h3>Drop your footage</h3><p>A whole match or a training session, straight from your phone. Filmed sideways? Turn the preview upright before you start.</p></li>
+      <li><span class="num">2</span><h3>Rallix listens</h3><p>Every bounce and hit is a click on the soundtrack. Chains of clicks become rallies; long silences become cuts.</p></li>
+      <li><span class="num">3</span><h3>Take your cuts</h3><p>Download the rallies, the game points, or every rally as its own clip. Jump to any rally straight from the list.</p></li>
+    </ol>
+  </section>
+
+  <section class="outputs" aria-labelledby="get">
+    <h2 id="get">What you get back</h2>
+    <div class="out-grid">
+      <figure class="out"><div class="frame f169"><i></i><i></i><i></i><i></i><i></i></div>
+        <figcaption><b>Rallies</b>Every point back to back, 16:9 for YouTube.</figcaption></figure>
+      <figure class="out"><div class="frame f169 hl"><i></i><i></i></div>
+        <figcaption><b>Highlights</b>The rallies that ended a game, picked by the long break after them.</figcaption></figure>
+      <figure class="out tall"><div class="frame f916"><i></i></div>
+        <figcaption><b>Shorts</b>Vertical 9:16 for Reels and Shorts, with the whole table in frame.</figcaption></figure>
+    </div>
+  </section>
+
+  <section class="band">
+    <h2>Your next session is already long enough.</h2>
+    <a href="#/new" class="btn lime lg">Let's start</a>
+  </section>
+  <footer class="foot">Rallix runs locally with Python and ffmpeg. Made for club players.</footer>
+</template>
+
+<template id="tpl-studio">
+  <div class="page-head">
+    <h1>New video</h1>
+    <p class="sub">Add your footage, check it's upright, then process.</p>
+  </div>
+  <div class="studio">
+    <div class="studio-main">
+      <label class="drop" id="drop">
+        <input type="file" id="file" accept="video/*,.mkv,.mts,.m2ts" multiple hidden>
+        <span class="drop-ball" aria-hidden="true"></span>
+        <strong>Drop videos here</strong>
+        <span>or click to choose. MP4, MOV, MKV, AVI and WEBM all work. Keep the sound on: it's how rallies are found.</span>
+      </label>
+      <div class="stage panel" id="stage" hidden>
+        <div class="rotbox">
+          <div class="canvas-wrap"><canvas id="rotcv"></canvas></div>
+          <div class="rotctl">
+            <button class="btn icon" id="rotl" title="Rotate left" aria-label="Rotate left">⟲</button>
+            <b id="rotv">0°</b>
+            <button class="btn icon" id="rotr" title="Rotate right" aria-label="Rotate right">⟳</button>
+          </div>
+          <small id="rotmsg">Turn the preview until the players stand upright.</small>
+        </div>
+        <div class="stagelist">
+          <div id="staged"></div>
+          <label class="fld">Description<textarea id="desc" rows="2" placeholder="League match against the club captain"></textarea></label>
+          <label class="fld">Your logo (optional)<input type="file" id="logo" accept=".png,.jpg,.jpeg,.webp"></label>
+          <div class="stage-actions">
+            <button class="btn primary lg" id="go">Process</button>
+            <button class="btn ghost" id="clear">Clear</button>
+          </div>
+          <div class="uploads" id="uploads"></div>
+        </div>
+      </div>
+    </div>
+    <aside class="studio-side" aria-label="Settings">
+      <div class="side-head"><h2>Settings</h2><button class="btn ghost sm" id="reset">Reset saved settings</button></div>
+      <div id="settings-new"></div>
+    </aside>
+  </div>
 </template>
 <script src="/app.js"></script>
 </body>

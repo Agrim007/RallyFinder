@@ -23,7 +23,7 @@ def main() -> None:
         raise SystemExit(err)
     s = DetectionSettings.from_dict({"hit_sensitivity": a.sensitivity, "min_hits": a.min_hits,
                                      "max_hit_gap": a.max_gap, "highlight_count": a.highlights})
-    out = a.out or a.video.with_name(a.video.stem + "_rallycut")
+    out = a.out or a.video.with_name(a.video.stem + "_rallix")
     res = process_video(a.video, out, s, lambda st, p: print(f"\r{p * 100:5.1f}%  {st:<40}", end="", flush=True))
     print()
     print(json.dumps(res["stats"], indent=2))

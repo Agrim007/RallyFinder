@@ -8,9 +8,14 @@ from pathlib import Path
 
 from .config import DetectionSettings, hms_to_seconds
 from .detectors import Rally, get_detector
-from .media import ProgressFn, concat, cut_clip, probe, thumbnail
+from .media import ProgressFn, concat, cut_clip, probe, reframe_clip, thumbnail
 
 LOGO_NAMES = ("logo.png", "logo.jpg", "logo.jpeg", "logo.webp")
+
+# Bump whenever outputs change (new formats, encoding, selection logic). On startup, videos made by an older
+# version are rebuilt automatically, so existing videos always get new features. Detection is cached, so a
+# rebuild only re-cuts.
+PIPELINE_VERSION = 2
 
 
 def select_rallies(rallies: list[Rally], s: DetectionSettings) -> list[int]:
@@ -77,7 +82,9 @@ def process_video(src: Path, out_dir: Path, s: DetectionSettings, progress: Prog
     clips_dir = out_dir / "clips"
     shutil.rmtree(clips_dir, ignore_errors=True)
     clips_dir.mkdir()
-    for f in list(out_dir.glob("rallies*.mp4")) + list(out_dir.glob("highlights*.mp4")) + [out_dir / "clips.zip"]:
+    (out_dir / "result.json").unlink(missing_ok=True)  # never leave a stale result next to new/partial outputs
+    for f in [*out_dir.glob("rallies*.mp4"), *out_dir.glob("highlights*.mp4"), *out_dir.glob("shorts*.mp4"),
+              out_dir / "clips.zip"]:
         f.unlink(missing_ok=True)
 
     progress("Reading video", 0.0)
@@ -90,6 +97,7 @@ def process_video(src: Path, out_dir: Path, s: DetectionSettings, progress: Prog
         pass
 
     detector = get_detector(detector_name)
+    detector.cache_dir = out_dir
     det = detector.detect(src, info, s, lambda st, p: progress(st, 0.05 + 0.45 * p))
     rallies = det.rallies
     notes = list(det.notes)
@@ -106,19 +114,53 @@ def process_video(src: Path, out_dir: Path, s: DetectionSettings, progress: Prog
         extra = s.highlight_last_pad if i == last_hl else 0.0
         jobs.setdefault((i, extra), clips_dir / (f"rally_{i + 1:04d}.mp4" if extra == 0 else f"rally_{i + 1:04d}_end.mp4"))
     for n, ((i, extra), path) in enumerate(sorted(jobs.items())):
-        progress(f"Cutting rally {n + 1}/{len(jobs)}", 0.5 + 0.42 * n / max(len(jobs), 1))
+        progress(f"Cutting rally {n + 1}/{len(jobs)}", 0.5 + 0.3 * n / max(len(jobs), 1))
         r = rallies[i]
         cut_clip(src, path, r.start, min(info.duration, r.end + extra), info.has_audio, s.crf, s.preset,
                  s.keep_4k, logo, s.logo_position, min(info.width, info.height), s.rotate)
 
-    progress("Building output videos", 0.93)
+    make_longform = s.make_longform or not s.make_shorts  # never produce nothing
     outputs: dict[str, list[str]] = {}
-    if selected:
-        outputs["rallies"] = write_outputs("rallies", [(jobs[(i, 0.0)], rallies[i].duration) for i in selected],
-                                           out_dir, s.max_clip_duration)
-    if highlights:
-        items = [(jobs[(i, s.highlight_last_pad if i == last_hl else 0.0)], rallies[i].duration) for i in highlights]
-        outputs["highlights"] = write_outputs("highlights", items, out_dir, s.max_clip_duration)
+    hl_items = [(jobs[(i, s.highlight_last_pad if i == last_hl else 0.0)], i) for i in highlights]
+    base_landscape = True
+    if jobs:
+        first = probe(next(iter(jobs.values())))
+        base_landscape = first.width >= first.height
+
+    def landscape(path: Path) -> Path:
+        """Long-form must be 16:9 landscape; portrait clips are fitted onto a blurred 1920x1080 frame."""
+        if base_landscape:
+            return path
+        dst = path.with_name(path.stem + "_16x9.mp4")
+        if not dst.exists():
+            reframe_clip(path, dst, 1920, 1080, "blur", info.has_audio, s.crf, s.preset)
+        return dst
+
+    if make_longform:
+        progress("Building long-form videos", 0.82)
+        if selected:
+            outputs["rallies"] = write_outputs(
+                "rallies", [(landscape(jobs[(i, 0.0)]), rallies[i].duration) for i in selected], out_dir,
+                s.max_clip_duration)
+        if highlights:
+            outputs["highlights"] = write_outputs(
+                "highlights", [(landscape(p), rallies[i].duration) for p, i in hl_items], out_dir,
+                s.max_clip_duration)
+
+    if s.make_shorts:
+        src_items = hl_items or [(jobs[(i, 0.0)], i) for i in selected]
+        vert: list[tuple[Path, float]] = []
+        for n, (path, i) in enumerate(src_items):
+            progress(f"Making short clip {n + 1}/{len(src_items)}", 0.85 + 0.1 * n / max(len(src_items), 1))
+            d = probe(path).duration
+            start = max(0.0, d - s.shorts_max) if s.shorts_max > 0 else 0.0  # keep the end: the point itself
+            dst = path.with_name(path.stem + "_9x16.mp4")
+            reframe_clip(path, dst, 1080, 1920, s.shorts_fit, info.has_audio, s.crf, s.preset,
+                         start=start, duration=d - start if start else None)
+            vert.append((dst, d - start))
+        if vert:
+            outputs["shorts"] = write_outputs("shorts", vert, out_dir, s.shorts_max)
+
     if s.separate_clips and selected:
         with zipfile.ZipFile(out_dir / "clips.zip", "w", zipfile.ZIP_STORED) as z:
             for i in selected:
@@ -129,6 +171,7 @@ def process_video(src: Path, out_dir: Path, s: DetectionSettings, progress: Prog
     play = sum(rallies[i].duration for i in selected)
     sel, hl = set(selected), set(highlights)
     result = {
+        "pipeline_version": PIPELINE_VERSION,
         "detector": detector.name,
         "method": det.method,
         "confidence": det.confidence,
@@ -142,6 +185,7 @@ def process_video(src: Path, out_dir: Path, s: DetectionSettings, progress: Prog
             "rally_count": len(selected),
             "detected_count": len(rallies),
             "highlight_count": len(highlights),
+            "shorts_count": len(outputs.get("shorts", [])),
             "play_seconds": round(play, 1),
             "removed_seconds": round(info.duration - play, 1),
             "play_ratio": round(play / info.duration, 3),

@@ -64,7 +64,50 @@ def test_betterplay_options():
         assert abs(hl_dur - (res["rallies"][1]["duration"] + 2)) < 0.6, hl_dur
 
 
+def test_formats_shorts_and_portrait_longform():
+    with tempfile.TemporaryDirectory() as d:
+        src = Path(d) / "match.mp4"
+        make(str(src))
+        # rotate=90 makes the source portrait -> long-form must be refitted to 16:9
+        s = DetectionSettings.from_dict({"rotate": 90, "highlight_break_gap": 8, "shorts_max": 8})
+        res = process_video(src, Path(d) / "out", s, lambda st, p: None)
+        out = Path(d) / "out"
+        print(res["outputs"])
+        lf = probe(out / res["outputs"]["rallies"][0])
+        assert (lf.width, lf.height) == (1920, 1080), (lf.width, lf.height)
+        shorts = res["outputs"]["shorts"]
+        assert len(shorts) == 2                      # two highlight rallies, each trimmed to <= 8 s
+        for f in shorts:
+            sp = probe(out / f)
+            assert (sp.width, sp.height) == (1080, 1920) and sp.duration <= 8.6, (sp.width, sp.height, sp.duration)
+
+        s2 = DetectionSettings.from_dict({"make_longform": False, "shorts_fit": "crop", "shorts_max": 0})
+        res2 = process_video(src, Path(d) / "out2", s2, lambda st, p: None)
+        assert set(res2["outputs"]) == {"shorts"} and res2["outputs"]["shorts"] == ["shorts.mp4"]
+
+
+def test_signal_cache_reused_and_invalidated():
+    import time
+    with tempfile.TemporaryDirectory() as d:
+        src, out = Path(d) / "match.mp4", Path(d) / "out"
+        make(str(src))
+        process_video(src, out, DetectionSettings(), lambda st, p: None)
+        assert (out / "signals.npz").exists()
+        seen = []
+        t0 = time.time()
+        r2 = process_video(src, out, DetectionSettings.from_dict({"rotate": 180, "make_shorts": False}),
+                           lambda st, p: seen.append(st))
+        assert "Analyzing audio and motion" in seen and len(r2["rallies"]) == 3
+        assert r2["pipeline_version"] >= 2
+        # changing a signal-level setting must recompute
+        r3 = process_video(src, out, DetectionSettings.from_dict({"hit_sensitivity": 50}), lambda st, p: None)
+        assert r3["debug"]["total_hits"] < r2["debug"]["total_hits"], (r3["debug"], r2["debug"])
+        print("cache ok", round(time.time() - t0, 1), "s")
+
+
 if __name__ == "__main__":
+    test_signal_cache_reused_and_invalidated()
+    test_formats_shorts_and_portrait_longform()
     test_betterplay_options()
     test_synthetic_end_to_end()
     test_motion_fallback_without_audio()

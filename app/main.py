@@ -46,9 +46,19 @@ async def lifespan(_: FastAPI):
     db.init()
     worker.start()
     yield
+    worker.shutdown()
 
 
-app = FastAPI(title="RallyCut", lifespan=lifespan)
+app = FastAPI(title="Rallix", lifespan=lifespan)
+
+
+@app.middleware("http")
+async def no_stale_cache(request, call_next):
+    """Browser must revalidate everything (cheap 304 via ETag), so app updates and reprocessed videos
+    (same file names, new content) always show without Ctrl+F5."""
+    resp = await call_next(request)
+    resp.headers["Cache-Control"] = "no-cache"
+    return resp
 
 
 def _video_or_404(vid: str) -> dict:
@@ -128,6 +138,15 @@ def reprocess(vid: str, settings: dict = Body(default={})):
     db.update(vid, settings=DetectionSettings.from_dict(merged).to_dict(),
               status="queued", stage="Queued", progress=0.0, error=None)
     worker.enqueue(vid)
+    return _with_result(db.get(vid))
+
+
+@app.post("/api/videos/{vid}/stop")
+def stop_video(vid: str):
+    row = _video_or_404(vid)
+    if row["status"] not in ("queued", "processing"):
+        raise HTTPException(409, "Video is not queued or processing")
+    worker.stop(vid)
     return _with_result(db.get(vid))
 
 

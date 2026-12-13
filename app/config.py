@@ -6,10 +6,10 @@ from dataclasses import asdict, dataclass, fields
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DATA_DIR = Path(os.environ.get("RALLYCUT_DATA", ROOT / "data"))
+DATA_DIR = Path(os.environ.get("RALLIX_DATA") or os.environ.get("RALLYCUT_DATA") or ROOT / "data")
 UPLOAD_DIR = DATA_DIR / "uploads"
 OUTPUT_DIR = DATA_DIR / "outputs"
-DB_PATH = DATA_DIR / "rallycut.db"
+DB_PATH = DATA_DIR / "rallix.db"
 
 FFMPEG = os.environ.get("FFMPEG_BIN", "ffmpeg")
 FFPROBE = os.environ.get("FFPROBE_BIN", "ffprobe")
@@ -18,6 +18,11 @@ ALLOWED_EXT = {".mp4", ".mov", ".m4v", ".mkv", ".avi", ".webm", ".mts", ".m2ts",
 
 for d in (UPLOAD_DIR, OUTPUT_DIR):
     d.mkdir(parents=True, exist_ok=True)
+
+# The app was called RallyCut before; keep existing videos by taking over the old database file.
+_OLD_DB = DATA_DIR / "rallycut.db"
+if _OLD_DB.exists() and not DB_PATH.exists():
+    os.replace(_OLD_DB, DB_PATH)
 
 
 @dataclass
@@ -51,6 +56,10 @@ class DetectionSettings:
     max_clip_duration: float = 0.0     # split outputs into parts of at most this many seconds (0 = one file)
     separate_clips: bool = False       # also package each rally as its own file (zip)
     keep_4k: bool = False              # else downscale to max 1080p
+    make_longform: bool = True         # 16:9 YouTube: rallies + highlights
+    make_shorts: bool = True           # 9:16 Reels/Shorts from the highlights
+    shorts_max: float = 60.0           # max seconds per short; longer reels are split into parts
+    shorts_fit: str = "blur"           # blur (whole frame on blurred bg) | crop (fill, cuts edges)
     rotate: int = 0                    # rotate output clockwise: 0 | 90 | 180 | 270 (fix sideways phone footage)
     logo_position: str = "left-top"    # left-top | right-top | left-bottom | right-bottom
     crf: int = 23

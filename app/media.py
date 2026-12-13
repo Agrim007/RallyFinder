@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import subprocess
+import threading
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Callable, Iterator
@@ -27,11 +28,44 @@ class ProbeInfo:
     fps: float
 
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess:
-    p = subprocess.run(cmd, capture_output=True, creationflags=_NO_WINDOW)
-    if p.returncode != 0:
-        raise MediaError(f"{cmd[0]} failed: {p.stderr.decode(errors='ignore')[-800:]}")
+# Every ffmpeg/ffprobe we start is registered so a Stop request can kill it immediately.
+_active: set[subprocess.Popen] = set()
+_active_lock = threading.Lock()
+
+
+def _start(cmd: list[str], **kw) -> subprocess.Popen:
+    p = subprocess.Popen(cmd, creationflags=_NO_WINDOW, **kw)
+    with _active_lock:
+        _active.add(p)
     return p
+
+
+def _forget(p: subprocess.Popen) -> None:
+    with _active_lock:
+        _active.discard(p)
+
+
+def kill_active() -> int:
+    """Kill all running ffmpeg/ffprobe processes started by this app. Returns how many were killed."""
+    with _active_lock:
+        procs = list(_active)
+    for p in procs:
+        try:
+            p.kill()
+        except OSError:
+            pass
+    return len(procs)
+
+
+def _run(cmd: list[str]) -> subprocess.CompletedProcess:
+    p = _start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+    try:
+        out, err = p.communicate()
+    finally:
+        _forget(p)
+    if p.returncode != 0:
+        raise MediaError(f"{cmd[0]} failed: {err.decode(errors='ignore')[-800:]}")
+    return subprocess.CompletedProcess(cmd, p.returncode, out, err)
 
 
 _CFR_FLAG: list[str] | None = None
@@ -77,7 +111,7 @@ def probe(path: Path) -> ProbeInfo:
 
 
 def _stream(cmd: list[str], chunk_bytes: int) -> Iterator[bytes]:
-    p = subprocess.Popen(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, creationflags=_NO_WINDOW)
+    p = _start(cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
     try:
         assert p.stdout is not None
         while True:
@@ -89,6 +123,10 @@ def _stream(cmd: list[str], chunk_bytes: int) -> Iterator[bytes]:
         if p.stdout:
             p.stdout.close()
         p.wait()
+        _forget(p)
+    # reached only when the stream was read to the end (not when the consumer stopped early)
+    if p.returncode != 0:
+        raise MediaError(f"{cmd[0]} stopped early (exit {p.returncode}); input truncated or job stopped")
 
 
 def iter_audio(path: Path, sr: int, block_seconds: float = 10.0) -> Iterator[np.ndarray]:
@@ -154,6 +192,32 @@ def cut_clip(src: Path, dst: Path, start: float, end: float, has_audio: bool, cr
     else:
         cmd += ["-map", "0:v:0", "-vf", f"{scale},format=yuv420p"]
     cmd += ["-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p", *cfr_flag()]
+    if has_audio:
+        cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
+    cmd += ["-movflags", "+faststart", str(dst)]
+    _run(cmd)
+
+
+def reframe_clip(src: Path, dst: Path, width: int, height: int, mode: str, has_audio: bool,
+                 crf: int, preset: str, start: float = 0.0, duration: float | None = None) -> None:
+    """Fit a clip into width x height. blur: whole frame over a blurred fill; crop: fill and centre-crop."""
+    if mode == "crop":
+        fc = (f"[0:v]scale={width}:{height}:force_original_aspect_ratio=increase,"
+              f"crop={width}:{height},setsar=1,format=yuv420p[v]")
+    else:  # blur is computed at quarter size (cheap), then upscaled
+        bw, bh = width // 4, height // 4
+        fc = (f"[0:v]split=2[a][b];"
+              f"[a]scale={bw}:{bh}:force_original_aspect_ratio=increase,crop={bw}:{bh},boxblur=10:2,"
+              f"scale={width}:{height},setsar=1[bg];"
+              f"[b]scale={width}:{height}:force_original_aspect_ratio=decrease:force_divisible_by=2,setsar=1[fg];"
+              f"[bg][fg]overlay=(W-w)/2:(H-h)/2,format=yuv420p[v]")
+    cmd = [FFMPEG, "-y", "-v", "error"]
+    if start > 0:
+        cmd += ["-ss", f"{start:.3f}"]
+    if duration:
+        cmd += ["-t", f"{duration:.3f}"]
+    cmd += ["-i", str(src), "-filter_complex", fc, "-map", "[v]",
+            "-c:v", "libx264", "-preset", preset, "-crf", str(crf), "-pix_fmt", "yuv420p", *cfr_flag()]
     if has_audio:
         cmd += ["-map", "0:a:0", "-c:a", "aac", "-b:a", "128k", "-ar", "48000", "-ac", "2"]
     cmd += ["-movflags", "+faststart", str(dst)]

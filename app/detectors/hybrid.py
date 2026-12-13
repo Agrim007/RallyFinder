@@ -1,6 +1,7 @@
 """Training-free detector: audio hit chains, validated by motion; motion-only fallback when no usable audio."""
 from __future__ import annotations
 
+import json
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
@@ -60,6 +61,30 @@ def motion_segments(t: np.ndarray, m: np.ndarray) -> list[Rally]:
 
 class HybridRallyDetector(RallyDetector):
     name = "hybrid-audio-motion"
+    SIGNALS_VERSION = 1  # bump when audio_hit_times / motion_series change, to invalidate caches
+
+    # Raw signals (ball contacts + motion) are the slow part (~minutes). They depend only on these settings,
+    # so changing anything else (padding, filters, formats, rotation) reuses them.
+    def _cache_key(self, s: DetectionSettings, info: ProbeInfo) -> dict:
+        return {"v": self.SIGNALS_VERSION, "hit_sensitivity": s.hit_sensitivity, "min_hit_spacing": s.min_hit_spacing,
+                "motion_fps": s.motion_fps, "duration": round(info.duration, 2)}
+
+    def _load_cache(self, s, info):
+        if not self.cache_dir:
+            return None, None, None
+        f = self.cache_dir / "signals.npz"
+        try:
+            with np.load(f, allow_pickle=False) as z:
+                if json.loads(str(z["key"])) == self._cache_key(s, info):
+                    return z["hits"], z["t"], z["m"]
+        except (OSError, KeyError, ValueError):
+            pass
+        return None, None, None
+
+    def _save_cache(self, s, info, hits, t, m) -> None:
+        if self.cache_dir:
+            np.savez(self.cache_dir / "signals.npz", key=np.array(json.dumps(self._cache_key(s, info))),
+                     hits=hits, t=t, m=m)
 
     def detect(self, path: Path, info: ProbeInfo, s: DetectionSettings, progress: ProgressFn) -> DetectionResult:
         state = {"a": 0.0 if info.has_audio else 1.0, "m": 0.0}
@@ -73,11 +98,15 @@ class HybridRallyDetector(RallyDetector):
         def pm(x):
             state["m"] = x; report()
 
-        with ThreadPoolExecutor(max_workers=2) as ex:
-            fa = ex.submit(audio_hit_times, path, s, info.duration, pa) if info.has_audio else None
-            fm = ex.submit(motion_series, path, s, info.duration, pm)
-            hits = fa.result() if fa else np.zeros(0)
-            t, m = fm.result()
+        hits, t, m = self._load_cache(s, info)
+        if hits is None:
+            with ThreadPoolExecutor(max_workers=2) as ex:
+                fa = ex.submit(audio_hit_times, path, s, info.duration, pa) if info.has_audio else None
+                fm = ex.submit(motion_series, path, s, info.duration, pm)
+                hits = fa.result() if fa else np.zeros(0)
+                t, m = fm.result()
+            progress("Analyzing audio and motion", 0.99)  # raises if the job was stopped: never cache partial data
+            self._save_cache(s, info, hits, t, m)
 
         notes: list[str] = []
         debug = {"total_hits": int(hits.size)}
@@ -93,14 +122,15 @@ class HybridRallyDetector(RallyDetector):
                 kept = [r for r, mm in zip(raw, means) if mm >= s.motion_min_ratio * ref]
                 dropped = len(raw) - len(kept)
                 if dropped:
-                    notes.append(f"Dropped {dropped} audio-only candidate(s) with a static scene (likely other tables).")
+                    notes.append(f"Ignored {dropped} burst{'s' if dropped != 1 else ''} of ball sounds with no movement on screen, "
+                                 "probably from another table.")
                 raw = kept
                 method += " + motion validation"
         else:
             raw = motion_segments(t, m)
             method, confidence = "motion only", "low"
-            notes.append("No usable audio hits found; fell back to motion, which is less accurate. "
-                         "Record with sound for best results.")
+            notes.append("No ball sounds found, so rallies were found by movement alone, which is less precise. "
+                         "Record with sound on for the best cuts.")
 
         rallies = finalize_segments(raw, info.duration, s)
         progress("Analyzing audio and motion", 1.0)

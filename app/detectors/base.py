@@ -37,6 +37,7 @@ class DetectionResult:
 
 class RallyDetector(ABC):
     name: str = "base"
+    cache_dir: Path | None = None  # set by the pipeline; detectors may cache expensive analysis here
 
     @abstractmethod
     def detect(self, path: Path, info: ProbeInfo, s: DetectionSettings, progress: ProgressFn) -> DetectionResult:

@@ -1,37 +1,107 @@
 # Rallix
 
-Every rally, none of the waiting. A local, BetterPlay-style table tennis video tool.
+**Every rally, none of the waiting.** Rallix turns long table tennis recordings into short, watchable videos and helps you get better. It runs entirely on your own computer: no account, no upload, no subscription.
 
-Upload match/training footage → it detects every rally, removes dead time, and builds:
-- `rallies.mp4` — all rallies back-to-back
-- `highlights.mp4` — rallies followed by a long break (default > 45 s = game/set points) inside a From/To window; falls back to the N longest
-- **Reels/Shorts** (9:16, 1080x1920) from the highlights, split into parts of at most N s (default 60); blurred-background fit keeps the whole table in frame (or centre-crop)
-- **Rotate** sideways phone footage: preview a frame and turn it ⟲ ⟳ before processing (also on each video's page for reprocessing)
-- **Stop** any queued or running video (✕ on its card, or Stop on its page); it stays as *Stopped* so you can reprocess or delete it. Closing the app stops running jobs too — nothing resumes on its own
-- **Always up to date**: videos made by an older version are rebuilt automatically on startup; detection is cached, so rebuilds and reprocessing (rotation, formats, padding, filters) skip the slow analysis
-- optional: split outputs by max duration (`rallies_part1.mp4`…), per-rally clips zip, your logo overlaid in a chosen corner, 4K kept or capped at 1080p
-- a rally list + timeline that jumps into the original video, plus stats (play %, dead time removed, longest rally)
-- **Playbook** (see below): tag points, get coaching for both players, and cut reels of them
+Drop in a match or training video and Rallix:
 
-Everything runs on your machine. Uploads/outputs/SQLite live in `data/`.
+- **finds every rally** and cuts out the dead time (picking up balls, towel breaks) → `rallies.mp4`;
+- **picks highlights** (the rallies before long breaks: game and set points);
+- makes **YouTube long-form (16:9)** and **Reels/Shorts (9:16)** versions;
+- turns sideways phone footage upright;
+- in **Playbook**: lets you tag who won each point, keeps the score, gives **coaching for both players**, draws a **ball tracer** and a **bounce map**, and cuts reels with names and score on screen.
 
-## Get it
-```bash
-git clone https://github.com/Agrim007/RallyFinder.git
-cd RallyFinder
+## Quick start
+
+You need three free tools: **Git**, **Python 3.10+** and **FFmpeg**. Install them once, then clone and run.
+
+### Windows
+
+Open **PowerShell** or **Command Prompt** and run:
+
+```bat
+winget install Git.Git
+winget install Python.Python.3.12
+winget install Gyan.FFmpeg
 ```
 
-## Run (Windows)
-1. Install Python 3.10+ (python.org, tick "Add to PATH") and ffmpeg: `winget install Gyan.FFmpeg`
-2. Double-click `run.bat` (first run creates `.venv` and installs deps), browser opens http://127.0.0.1:8000
+Close that window and open a **new** one (so it sees the new tools), then:
 
-CLI, no UI: `.venv\Scripts\python cli.py match.mp4`
-Tests: `.venv\Scripts\python tests\test_pipeline.py`
+```bat
+git clone https://github.com/Agrim007/RallyFinder.git
+cd RallyFinder
+run.bat
+```
+
+You can also double-click `run.bat` in the folder. In Git Bash, use `cmd //c run.bat`.
+
+### macOS
+
+```bash
+brew install git python ffmpeg        # needs Homebrew: https://brew.sh
+git clone https://github.com/Agrim007/RallyFinder.git
+cd RallyFinder
+bash run.sh
+```
+
+### Linux (Ubuntu/Debian)
+
+```bash
+sudo apt install git python3 python3-venv ffmpeg
+git clone https://github.com/Agrim007/RallyFinder.git
+cd RallyFinder
+bash run.sh
+```
+
+The first start takes a minute or two: it creates a private Python environment (`.venv`) and installs what Rallix needs. Then open **http://127.0.0.1:8000** in your browser (Windows opens it for you). Leave the terminal open while you use Rallix; press **Ctrl+C** in it to stop.
+
+> No Git? On the GitHub page click **Code → Download ZIP**, unzip it, and run `run.bat` / `bash run.sh` inside the folder. You'll still need Python and FFmpeg.
+
+## Your first video
+
+1. Click **Let's start** (or **New video**) and choose a video file.
+2. If it was filmed sideways, turn it upright in the preview.
+3. Leave the default settings and press **Process**. A 15-minute 1080p video usually takes a few minutes.
+4. Open it from **My videos**: watch `rallies.mp4`, the highlights and the Shorts, and download what you want.
+5. Optional: **Open Playbook** to tag points, get coaching, track the ball and make reels.
+
+Your videos and results stay in the `data/` folder on your computer. Nothing is uploaded anywhere.
+
+## Updating
+
+```bash
+cd RallyFinder
+git pull
+```
+
+Then start it again (`run.bat` / `bash run.sh`). New requirements install automatically, and videos you processed before are upgraded to the new version on their own.
+
+## Troubleshooting
+
+| Problem | Fix |
+|---|---|
+| `ffmpeg not found` | Install it (see Quick start), then open a **new** terminal. On Windows, check with `ffmpeg -version`. |
+| `python` / `py` not found | Reinstall Python and tick **Add python.exe to PATH**, or use `winget install Python.Python.3.12`. Open a new terminal. |
+| Installing requirements fails | Use Python 3.12 (the most widely supported). Delete the `.venv` folder and run again. |
+| Port 8000 already in use | Another Rallix is still running: close its terminal, or press Ctrl+C in it. |
+| The original video won't play in the browser | Some iPhone files are HEVC, which Chrome can't play. Processing still works and all outputs are standard H.264. |
+| Processing is slow | It uses the CPU only. Long 4K videos take a while; keep **Keep 4K** off for speed. |
+| Rallies are cut too early or too late | Open the video → **Tune detection & reprocess** and raise the seconds before serve or after the rally. |
+
+## Folder layout
+
+```
+app/            server (FastAPI), rally detection, Playbook, ball tracking
+app/static/     the web interface (plain HTML/CSS/JS, no build step)
+tests/          automated tests: python tests/test_pipeline.py, test_playbook.py, test_tracking.py
+cli.py          process a video without the UI: python cli.py match.mp4
+run.bat/run.sh  start Rallix
+data/           your videos and results (created on first run, never committed)
+```
 
 ## Stack
 | Tool | Role | Dependencies | Cost |
 |---|---|---|---|
-| Python 3.10–3.13 | runtime | — | free |
+| Python 3.10 or newer (tested on 3.12–3.14) | runtime | — | free |
 | FFmpeg ≥ 5.1 (system binary) | decode, cut, encode (H.264/AAC), concat | — | free (LGPL/GPL) |
 | FastAPI | REST API + static UI | Starlette, Pydantic | free (MIT) |
 | Uvicorn | ASGI server | h11/httptools, websockets | free (BSD) |

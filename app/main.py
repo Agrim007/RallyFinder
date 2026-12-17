@@ -13,10 +13,10 @@ from fastapi import Body, FastAPI, File, Form, HTTPException, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from . import db, worker
+from . import db, playbook, tracking, worker
 from .config import ALLOWED_EXT, OUTPUT_DIR, UPLOAD_DIR, DetectionSettings
 from .detectors import DEFAULT_DETECTOR, REGISTRY
-from .media import check_ffmpeg
+from .media import FFMPEG, ROTATE_VF, _run, check_ffmpeg
 
 logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
 STATIC = Path(__file__).parent / "static"
@@ -153,7 +153,7 @@ def stop_video(vid: str):
 @app.delete("/api/videos/{vid}", status_code=204)
 def delete_video(vid: str):
     row = _video_or_404(vid)
-    if row["status"] == "processing":
+    if row["status"] == "processing" or worker.reel_busy(vid):
         raise HTTPException(409, "Cannot delete while processing")
     shutil.rmtree(UPLOAD_DIR / vid, ignore_errors=True)
     shutil.rmtree(OUTPUT_DIR / vid, ignore_errors=True)
@@ -174,6 +174,136 @@ def output_file(vid: str, name: str, download: bool = False):
     if base not in p.parents or not p.is_file():
         raise HTTPException(404, "File not found")
     return FileResponse(p, filename=p.name if download else None)
+
+
+# ---------------------------------------------------------------- Playbook
+
+def _result_or_409(vid: str) -> dict:
+    row = _video_or_404(vid)
+    rp = OUTPUT_DIR / vid / "result.json"
+    if row["status"] != "done" or not rp.exists():
+        raise HTTPException(409, "This video isn't ready yet. Playbook opens once Rallix has found the rallies.")
+    return json.loads(rp.read_text(encoding="utf-8"))
+
+
+_track_cache: dict[str, tuple[float, dict]] = {}
+
+
+def _track(vid: str) -> dict | None:
+    p = OUTPUT_DIR / vid / "tracking.json"
+    if not p.exists():
+        return None
+    m = p.stat().st_mtime
+    hit = _track_cache.get(vid)
+    if not hit or hit[0] != m:
+        data = tracking.load(OUTPUT_DIR / vid)
+        if data is None:
+            return None
+        _track_cache[vid] = hit = (m, data)
+    return hit[1]
+
+
+def _playbook_payload(vid: str, result: dict) -> dict:
+    st = playbook.load(OUTPUT_DIR / vid)
+    an = playbook.analyse(st, result, _track(vid))
+    reels = [dict(r, label=r.get("title") or playbook.collection_label(r["collection"], st["players"]))
+             for r in st.get("reels", [])]
+    return {"state": {k: st.get(k) for k in ("mode", "players", "first_server", "table", "ball", "switch_ends",
+                                             "bounce_edits")},
+            "reels": reels,
+            "job": worker.reel_job(vid),
+            "collections": [{"key": k, "label": playbook.collection_label(k, st["players"]),
+                             "count": len(playbook.pick(an["points"], k))} for k in playbook.COLLECTIONS],
+            "source": result["source"], **an}
+
+
+@app.get("/api/videos/{vid}/playbook")
+def get_playbook(vid: str):
+    return _playbook_payload(vid, _result_or_409(vid))
+
+
+@app.put("/api/videos/{vid}/playbook")
+def put_playbook(vid: str, body: dict = Body(...)):
+    result = _result_or_409(vid)
+    out = OUTPUT_DIR / vid
+    st = playbook.apply_update(playbook.load(out), body, result["rallies"])
+    playbook.save(out, st)
+    return _playbook_payload(vid, result)
+
+
+@app.post("/api/videos/{vid}/playbook/reels")
+def make_reel(vid: str, spec: dict = Body(...)):
+    result = _result_or_409(vid)
+    if worker.reel_busy(vid):
+        raise HTTPException(409, "A reel for this video is already being made")
+    if spec.get("collection") not in playbook.COLLECTIONS:
+        raise HTTPException(400, "Unknown reel type")
+    st = playbook.load(OUTPUT_DIR / vid)
+    if not playbook.pick(playbook.analyse(st, result)["points"], spec["collection"]):
+        raise HTTPException(400, "No points match this reel yet. Tag some points first.")
+    keys = ("collection", "long", "short", "overlay", "title", "tracer", "tracer_color", "tracer_length",
+            "bounce_marks", "mini_map", "map_corner")
+    if any(spec.get(k) for k in ("tracer", "bounce_marks", "mini_map")):
+        st_ = playbook.load(OUTPUT_DIR / vid)
+        if playbook.track_status(st_, result, _track(vid))["state"] != "ready":
+            raise HTTPException(400, "Track the ball first to add the tracer or bounce map.")
+    worker.enqueue_reel(vid, {k: spec.get(k) for k in keys})
+    return _playbook_payload(vid, result)
+
+
+@app.post("/api/videos/{vid}/playbook/track")
+def track_ball(vid: str):
+    result = _result_or_409(vid)
+    if worker.reel_busy(vid):
+        raise HTTPException(409, "Playbook is already busy with this video")
+    st = playbook.load(OUTPUT_DIR / vid)
+    if playbook.track_status(st, result, None)["state"] in ("no_table", "table_outdated"):
+        raise HTTPException(400, "Mark the four table corners first")
+    worker.enqueue_reel(vid, {"kind": "track"})
+    return _playbook_payload(vid, result)
+
+
+@app.post("/api/videos/{vid}/table/find")
+def find_table(vid: str, body: dict = Body(...)):
+    """Suggest table corners: from scratch (`pts` absent) or by snapping rough clicks onto the table edges."""
+    import cv2
+    _video_or_404(vid)
+    t = float(body.get("t", 5.0))
+    img = cv2.imread(str(upright_frame(vid, t).path))
+    if img is None:
+        raise HTTPException(500, "Couldn't read a frame")
+    pts = body.get("pts")
+    res = tracking.snap_table(img, pts) if pts else tracking.find_table(img)
+    return {"pts": res}
+
+
+@app.get("/api/videos/{vid}/frame.jpg")
+def upright_frame(vid: str, t: float = 5.0):
+    """A still from the original, turned upright with the video's rotation, for clicking the table corners."""
+    row = _video_or_404(vid)
+    rot = int(row["settings"].get("rotate", 0))
+    d = OUTPUT_DIR / vid
+    d.mkdir(parents=True, exist_ok=True)
+    dst = d / f"frame_{int(t * 10)}_{rot}.jpg"
+    if not dst.exists():
+        _run([FFMPEG, "-y", "-v", "error", "-ss", f"{max(0.0, t):.2f}", "-i",
+              str(UPLOAD_DIR / vid / f"original{row['ext']}"), "-frames:v", "1",
+              "-vf", f"{ROTATE_VF.get(rot, '')}scale='min(1600,iw)':-2", "-q:v", "3", str(dst)])
+    return FileResponse(dst, media_type="image/jpeg")
+
+
+@app.post("/api/videos/{vid}/playbook/reels/stop")
+def stop_reel(vid: str):
+    _video_or_404(vid)
+    worker.stop_reel(vid)
+    return {"job": worker.reel_job(vid)}
+
+
+@app.delete("/api/videos/{vid}/playbook/reels/{rid}", status_code=204)
+def delete_reel(vid: str, rid: str):
+    _video_or_404(vid)
+    if not playbook.delete_reel(OUTPUT_DIR / vid, rid):
+        raise HTTPException(404, "Reel not found")
 
 
 app.mount("/", StaticFiles(directory=STATIC, html=True), name="static")

@@ -211,7 +211,7 @@ async function detail(id) {
   catch (e) { v.innerHTML = `<div class="page"><div class="empty"><h2>Video not found</h2><p>${esc(e.message)}</p><a class="btn primary" href="#/videos">My videos</a></div></div>`; return; }
   const head = `<div class="vhead"><div class="titles"><a class="back" href="#/videos">← My videos</a>
       <h1>${esc(x.description || x.filename)}</h1>${x.description ? `<p class="file">${esc(x.filename)}</p>` : ""}</div>
-    <div class="actions"><a class="btn sm" href="/api/videos/${x.id}/original">Original file</a>
+    <div class="actions">${x.status === "done" ? `<a class="btn lime sm" href="#/playbook/${x.id}">Open Playbook</a>` : ""}<a class="btn sm" href="/api/videos/${x.id}/original">Original file</a>
     ${busy(x) ? "" : `<button class="btn danger sm" id="del">Delete</button>`}</div></div>`;
   const page = html => { v.innerHTML = `<div class="page">${head}${html}</div>`; };
 
@@ -309,13 +309,16 @@ function bindDetail(x) {
 
 async function route() {
   clearTimeout(pollTimer);
+  if (typeof leavePlaybook === "function" && PB) leavePlaybook();
   const h = location.hash || "#/";
   const isLanding = h === "#/" || h === "#" || h === "";
   document.body.classList.toggle("landing", isLanding);
-  const section = h.startsWith("#/video") ? "videos" : h.replace("#/", "");
+  const section = h.startsWith("#/video") ? "videos" : h.startsWith("#/playbook") ? "playbook" : h.replace("#/", "");
   document.querySelectorAll("nav a").forEach(a => a.classList.toggle("on", a.dataset.nav === section));
   window.scrollTo(0, 0);
   if (h.startsWith("#/video/")) return detail(h.slice(8));
+  if (h.startsWith("#/playbook/")) return playbookPage(h.slice(11));
+  if (h === "#/playbook") return playbookIndex();
   if (h === "#/videos") return videos();
   if (h === "#/new") return studio();
   landing();

@@ -57,8 +57,8 @@ def kill_active() -> int:
     return len(procs)
 
 
-def _run(cmd: list[str]) -> subprocess.CompletedProcess:
-    p = _start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+def _run(cmd: list[str], cwd: Path | None = None) -> subprocess.CompletedProcess:
+    p = _start(cmd, stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=cwd)
     try:
         out, err = p.communicate()
     finally:
@@ -107,7 +107,16 @@ def probe(path: Path) -> ProbeInfo:
     dur = float(meta.get("format", {}).get("duration") or v.get("duration") or 0)
     num, _, den = (v.get("avg_frame_rate") or "0/1").partition("/")
     fps = float(num) / float(den or 1) if float(den or 1) else 0.0
-    return ProbeInfo(dur, a, int(v.get("width", 0)), int(v.get("height", 0)), fps)
+    w, h = int(v.get("width", 0)), int(v.get("height", 0))
+    # ffmpeg auto-rotates phone video by its display matrix; report the size frames actually decode at
+    rot = v.get("tags", {}).get("rotate") or next(
+        (sd.get("rotation") for sd in v.get("side_data_list", []) if "rotation" in sd), 0)
+    try:
+        if int(float(rot)) % 180 != 0:
+            w, h = h, w
+    except (TypeError, ValueError):
+        pass
+    return ProbeInfo(dur, a, w, h, fps)
 
 
 def _stream(cmd: list[str], chunk_bytes: int) -> Iterator[bytes]:
@@ -237,3 +246,40 @@ def concat(clips: list[Path], dst: Path) -> None:
 
 
 ProgressFn = Callable[[str, float], None]
+
+
+def pipe_frames(dec_cmd: list[str], enc_cmd: list[str], width: int, height: int,
+                fn: Callable[[np.ndarray, int], None], cwd: Path | None = None) -> int:
+    """Decode raw BGR frames, let `fn(frame, index)` draw on each, and encode the result. Both ffmpeg processes
+    are registered, so Stop kills them. Returns the number of frames."""
+    size = width * height * 3
+    dec = _start(dec_cmd, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    enc = _start(enc_cmd, stdin=subprocess.PIPE, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE, cwd=cwd)
+    n = 0
+    try:
+        assert dec.stdout is not None and enc.stdin is not None
+        while True:
+            buf = dec.stdout.read(size)
+            if len(buf) < size:
+                break
+            frame = np.frombuffer(bytearray(buf), np.uint8).reshape(height, width, 3)
+            fn(frame, n)
+            enc.stdin.write(frame.data)
+            n += 1
+        enc.stdin.close()
+        err = enc.stderr.read() if enc.stderr else b""
+        enc.wait()
+        dec.wait()
+    except BaseException:
+        for p in (dec, enc):
+            try:
+                p.kill()
+            except OSError:
+                pass
+        raise
+    finally:
+        _forget(dec)
+        _forget(enc)
+    if enc.returncode != 0:
+        raise MediaError(f"ffmpeg encode failed: {err.decode(errors='ignore')[-600:]}")
+    return n
